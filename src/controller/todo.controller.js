@@ -26,54 +26,43 @@ export const getTodos = async(req, res) => {
         // get all todos for the authenticated user
         const todos = await Todo.find({user: userId});
 
-        // Initialize counts (important for UI consistency)
+        // Use MongoDB aggregation for scalable counting
+        const [categoryStats, priorityStats] = await Promise.all([
+            Todo.aggregate([
+                {$match: {user: new mongoose.Types.ObjectId(userId)}},
+                {$group: {_id: "$category", count: {$sum: 1}}}
+            ]),
+            Todo.aggregate([
+                {$match: {user: new mongoose.Types.ObjectId(userId)}},
+                {$group: {_id: "$priority", count: {$sum: 1}}}
+            ])
+        ]);
+
+        // Convert aggregation results to objects
+        const categories = {};
+        categoryStats.forEach(stat => {
+            categories[stat._id.toLowerCase()] = stat.count;
+        });
+
+        const priorities = {};
+        priorityStats.forEach(stat => {
+            priorities[stat._id.toLowerCase()] = stat.count;
+        });
+
         const counts = {
             all: todos.length,
             categories: {
-                work: 0,
-                learning: 0,
-                personal: 0
+                work: categories.work || 0,
+                learning: categories.learning || 0,
+                personal: categories.personal || 0
             },
             priorities: {
-                high: 0,
-                medium: 0,
-                low: 0
+                high: priorities.high || 0,
+                medium: priorities.medium || 0,
+                low: priorities.low || 0
             }
         };
-        // Loop once (fast + simple)
-        todos.forEach(todo => {
-            const category = todo.category.toLowerCase();
-            const priority = todo.priority.toLowerCase();
 
-            // category count
-            if (counts.categories[category] !== undefined) {
-                counts.categories[category]++;
-            }
-
-            // priority count
-            if (counts.priorities[priority] !== undefined) {
-                counts.priorities[priority]++;
-            }
-        });
-        // category counts
-        // const categoryStats = await Todo.aggregate([
-        //     {$match: {user: new mongoose.Types.ObjectId(userId)}},
-        //     {$group: {_id: "category", count: {$sum: 1}}}
-        // ]);
-        // // priority counts
-        // const priorityStats = await Todo.aggregate([
-        //     {$match: {user: new mongoose.Types.ObjectId(userId)}},
-        //     {$group: {_id: "priority", count: {$sum: 1}}}
-        // ])
-        // // convert array -> object (easy for frontend)
-        // const categories = {};
-        // categoryStats.forEach(stat => {
-        //     categories[stat._id] = stat.count;
-        // })
-        // const priorities = {};
-        // priorityStats.forEach(stat => {
-        //     priorities[stat._id] = stat.count;
-        // })
         res.json({success: true, data: todos, counts});
     } catch (error) {
         res.status(500).json({success: false, message: error.message});
@@ -88,10 +77,14 @@ export const updateTodo = async(req, res) => {
             return res.status(404).json({message: 'Todo not found'});
         }
 
-        const updateData = { ...req.body };
-        delete updateData._id; // Prevent updating immutable _id field
+        // Explicitly destructure only allowed fields to prevent data mutation
+        const { task, completed, category, priority } = req.body;
 
-        Object.assign(todo, updateData);
+        if (task !== undefined) todo.task = task;
+        if (completed !== undefined) todo.completed = completed;
+        if (category !== undefined) todo.category = category;
+        if (priority !== undefined) todo.priority = priority;
+
         await todo.save();
 
         res.json({success: true, data: todo});
