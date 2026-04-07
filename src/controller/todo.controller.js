@@ -10,7 +10,6 @@ export const addTodo = async (req, res) => {
 
         res.status(201).json({
             success: true,
-            // message: "Todo created successfully",
             todo
         });
     } catch (error) {
@@ -23,8 +22,48 @@ export const addTodo = async (req, res) => {
 
 export const getTodos = async(req, res) => {
     try {
-        const todos = await Todo.find({user: req.user._id});
-        res.json({success: true, data: todos});
+        const userId = req.user._id;
+        // get all todos for the authenticated user
+        const todos = await Todo.find({user: userId});
+
+        // Use MongoDB aggregation for scalable counting
+        const [categoryStats, priorityStats] = await Promise.all([
+            Todo.aggregate([
+                {$match: {user: new mongoose.Types.ObjectId(userId)}},
+                {$group: {_id: "$category", count: {$sum: 1}}}
+            ]),
+            Todo.aggregate([
+                {$match: {user: new mongoose.Types.ObjectId(userId)}},
+                {$group: {_id: "$priority", count: {$sum: 1}}}
+            ])
+        ]);
+
+        // Convert aggregation results to objects
+        const categories = {};
+        categoryStats.forEach(stat => {
+            categories[stat._id.toLowerCase()] = stat.count;
+        });
+
+        const priorities = {};
+        priorityStats.forEach(stat => {
+            priorities[stat._id.toLowerCase()] = stat.count;
+        });
+
+        const counts = {
+            all: todos.length,
+            categories: {
+                work: categories.work || 0,
+                learning: categories.learning || 0,
+                personal: categories.personal || 0
+            },
+            priorities: {
+                high: priorities.high || 0,
+                medium: priorities.medium || 0,
+                low: priorities.low || 0
+            }
+        };
+
+        res.json({success: true, data: todos, counts});
     } catch (error) {
         res.status(500).json({success: false, message: error.message});
     }
@@ -38,10 +77,14 @@ export const updateTodo = async(req, res) => {
             return res.status(404).json({message: 'Todo not found'});
         }
 
-        const updateData = { ...req.body };
-        delete updateData._id; // Prevent updating immutable _id field
+        // Explicitly destructure only allowed fields to prevent data mutation
+        const { task, completed, category, priority } = req.body;
 
-        Object.assign(todo, updateData);
+        if (task !== undefined) todo.task = task;
+        if (completed !== undefined) todo.completed = completed;
+        if (category !== undefined) todo.category = category;
+        if (priority !== undefined) todo.priority = priority;
+
         await todo.save();
 
         res.json({success: true, data: todo});
